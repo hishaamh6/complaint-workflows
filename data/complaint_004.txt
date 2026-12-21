@@ -1,0 +1,15 @@
+Customer Complaint Record
+Record ID: CMP-004
+Customer Name: Walk-in customer
+Email: not provided
+Phone: not provided
+Product/Service: Wireless Earbuds Model X2
+Complaint: Yes
+
+Issue Description:
+The left earbud does not charge. The customer visited the store on 5 December 2026 and left the earbuds for inspection. The associate did not record an email address or a phone number.
+
+Resolution Provided: Not yet provided. The device is with the service desk.
+Escalation Required: No
+Supporting Document Available: No
+Overall Case Status: Open

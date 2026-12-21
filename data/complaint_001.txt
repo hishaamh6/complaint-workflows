@@ -1,0 +1,17 @@
+Customer Complaint Record
+Record ID: CMP-001
+Customer Name: Anita Deshmukh
+Email: anita.deshmukh@example.com
+Phone: +91-9845011122
+Product/Service: Home Fibre 100 Mbps
+Complaint: Yes
+
+Issue Description:
+The invoice dated 31 October 2026 charged 1499 instead of the plan price of 999. The extra 500 was a router rental that had already been waived in September 2026.
+
+Resolution Provided:
+A credit of 500 was applied on 2 November 2026. The corrected balance is 999. The customer confirmed on 3 November 2026 that the credit is visible.
+
+Escalation Required: No
+Supporting Document Available: No
+Overall Case Status: The billing dispute is closed.
