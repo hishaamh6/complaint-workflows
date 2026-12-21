@@ -44,19 +44,24 @@ Extraction is sequential because the later steps depend on it. Email and summary
 ```text
 complaint-workflow/
   app/
-    __main__.py             CLI entry point
-    config.py               provider, model names, secret redaction
-    logging_setup.py        console and logs/app.log
-    llm.py                  chat model factory
-    models.py               CaseExtraction schema
-    ingestion/loader.py     txt, pdf, docx
-    prompts/                system and user prompts
-    steps/                  extract, email, summary
-    workflow/pipeline.py    extract, then email and summary together
-    batch/                  folder loop and final_report.csv
-  data/                     sample complaints, including broken.pdf
-  scripts/make_samples.py   rewrites the sample files
-  tests/                    loader, schema, pipeline order, batch files
+    __main__.py        CLI entry point
+    config.py          provider, model names, secret redaction
+    logging_setup.py   console and logs/app.log
+    llm.py             chat model factory
+    models.py          CaseExtraction schema
+    ingestion/
+      loader.py        txt, pdf, docx
+    prompts/           system and user prompts
+    steps/             extract, email, summary
+    workflow/
+      pipeline.py      extract, then email and summary together
+    batch/
+      runner.py        folder loop
+      report.py        final_report.csv writer
+  data/                sample complaints, including broken.pdf
+  scripts/
+    make_samples.py    rewrites the sample files
+  tests/               loader, schema, pipeline order, batch files
 ```
 
 ## Setup
@@ -104,7 +109,7 @@ Then open:
 
 The process exits with an error if the input folder or the API key is missing. A bad document does not stop the rest of the batch.
 
-Tests that do not call a model:
+Tests that do not call a model (use `python -m pytest` rather than bare `pytest` so the `app` package imports properly):
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
@@ -123,7 +128,9 @@ Tests that do not call a model:
 
 ## Sample outputs
 
-The writers emit this shape. For `complaint_004.txt` the extractor is instructed to leave both contacts null, because the source says they were not recorded:
+Actual outputs from a live run of `python -m app --input data --output output` using `gemini-3.5-flash-lite`. For `complaint_004.txt`, both contact fields stay `null` because the source states they were not recorded.
+
+Structured extraction (`output/structured_data/complaint_004.json`):
 
 ```json
 {
@@ -141,7 +148,7 @@ The writers emit this shape. For `complaint_004.txt` the extractor is instructed
 }
 ```
 
-Customer email for that same case, when the model follows the email prompt:
+Customer email (`output/customer_emails/complaint_004.txt`):
 
 ```text
 Hello Walk-in customer,
@@ -155,7 +162,7 @@ Sincerely,
 Customer Support
 ```
 
-Internal summary:
+Internal summary (`output/case_summaries/complaint_004.md`):
 
 ```markdown
 ## Case overview
@@ -175,25 +182,33 @@ Open. The device is with the service desk.
 The team should continue the case already described. No resolution is recorded yet.
 ```
 
-`final_report.csv` has one row per file. `broken.pdf` keeps the other columns blank and puts the read error in `error`. Successful rows point at `customer_emails/<stem>.txt` and `case_summaries/<stem>.md`.
+Consolidated report (`output/final_report.csv`):
 
-Regenerate these files with the run command after you set an API key. The JSON, email, and summary above show the required shape and the grounding rules. A live run may phrase the email and summary differently, and it must still avoid inventing a phone number or email for complaint 004.
+```csv
+file_name,customer,category,complaint,escalation,status,email_path,summary_path,error
+broken.pdf,,,,,,,,Could not read broken.pdf: Stream has ended unexpectedly
+complaint_001.txt,Anita Deshmukh,Billing,Yes,No,resolved,customer_emails/complaint_001.txt,case_summaries/complaint_001.md,
+complaint_002.pdf,Rahul Menon,Technical,Yes,Yes,escalated,customer_emails/complaint_002.txt,case_summaries/complaint_002.md,
+complaint_003.docx,Priya Shah,Other,No,No,not_a_complaint,customer_emails/complaint_003.txt,case_summaries/complaint_003.md,
+complaint_004.txt,Walk-in customer,Product,Yes,No,open,customer_emails/complaint_004.txt,case_summaries/complaint_004.md,
+complaint_005.pdf,Joseph Fernandes,Product,Yes,No,resolved,customer_emails/complaint_005.txt,case_summaries/complaint_005.md,
+```
 
 ## Key design decisions
 
-- Extraction, the customer email, and the internal summary are three model calls. The email and summary receive the extracted object plus the source text so they restate known facts.
-- The extraction schema is a Pydantic model. The saved JSON is `model_dump_json` of that object. The raw model string is not written as the case record.
-- Values such as "not provided" and "n/a" become null before the record is saved, so a missing contact is not stored as a fake address.
-- Email and summary run in parallel only after extraction succeeds. If extraction fails, those calls are not made.
-- One retry is used when extraction fails validation, when the email is empty, or when the summary is missing one of the five headings. A second failure is reported on that file.
-- API keys stay in `.env`. Log lines and CSV errors pass through a redaction step so a key in an exception message is replaced.
+- Extraction, the customer email, and the internal summary are three separate model calls. The email and summary receive both the extracted object and the source text so they stick to known facts.
+- The extraction schema is a Pydantic model. The saved JSON comes from `model_dump_json` of that object rather than raw model text.
+- Values such as "not provided" and "n/a" become `null` before saving, so missing contacts are never stored as fake values.
+- Email and summary run in parallel (`ThreadPoolExecutor`, `max_workers=2`) only after extraction succeeds. If extraction fails, those calls are not made.
+- One retry runs if extraction fails validation, if the email is empty, or if the summary is missing any of the five headings. A second failure is logged and recorded on that file's row in `final_report.csv`.
+- API keys stay in `.env`, which is ignored by `.gitignore`. Log lines and CSV errors pass through `redact()` so a key inside an exception message is replaced with `[redacted]`.
 
 ## Limitations
 
 - PDFs must contain a text layer. Scanned pages are not OCR'd, and a scan would fail or come back empty.
 - The app writes email drafts to disk. It does not send email.
-- Very large batches can hit the provider rate limit because each file makes up to three calls. Files are still processed one at a time.
-- The model can miss a field that is present. The retry catches invalid shapes, not every factual miss. Check `complaint_004` contacts and `complaint_003` (`complaint` should be No) after a live run.
+- Large batches can hit free-tier provider rate limits because each file makes up to three calls (the Gemini free tier limit of 15 requests per minute triggered automatic retries during the sample run). Files are processed one at a time to reduce throttling.
+- The retry checks output shape and required headings rather than every factual wording detail, so live outputs should still be spot-checked (for example, `complaint_004` contacts and `complaint_003` marked `not_a_complaint`).
 
 ## Demonstration
 
